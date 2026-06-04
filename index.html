@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sudoku</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            padding: 2rem;
+            background: #f5f5f5;
+            min-height: 100vh;
+        }
+
+        h1 {
+            margin-bottom: 1rem;
+            color: #333;
+        }
+
+        .grid {
+            display: grid;
+            grid-template-columns: repeat(9, 48px);
+            grid-template-rows: repeat(9, 48px);
+            border: 3px solid #333;
+            background: #333;
+            gap: 0;
+            margin-bottom: 1.5rem;
+        }
+
+        .cell {
+            width: 48px;
+            height: 48px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 1.25rem;
+            background: #fff;
+            border: 1px solid #bbb;
+            cursor: pointer;
+            outline: none;
+            user-select: none;
+            color: #333;
+        }
+
+        .cell:focus {
+            background: #e3f2fd;
+        }
+
+        .cell.given {
+            font-weight: bold;
+            background: #f0f0f0;
+            cursor: default;
+        }
+
+        .cell.conflict {
+            background: #ffcdd2;
+        }
+
+        /* Thicker borders between 3x3 boxes */
+        .cell.border-right {
+            border-right: 3px solid #333;
+        }
+
+        .cell.border-bottom {
+            border-bottom: 3px solid #333;
+        }
+
+        .buttons {
+            display: flex;
+            gap: 0.75rem;
+            margin-bottom: 1rem;
+        }
+
+        .buttons button {
+            padding: 0.5rem 1.25rem;
+            font-size: 1rem;
+            border: 1px solid #999;
+            border-radius: 4px;
+            background: #fff;
+            cursor: pointer;
+            transition: background 0.15s;
+        }
+
+        .buttons button:hover {
+            background: #e8e8e8;
+        }
+
+        #message {
+            min-height: 1.5rem;
+            font-size: 1rem;
+            padding: 0.5rem 1rem;
+            border-radius: 4px;
+            text-align: center;
+        }
+
+        #message.success {
+            color: #2e7d32;
+            background: #e8f5e9;
+        }
+
+        #message.error {
+            color: #c62828;
+            background: #ffebee;
+        }
+
+        #message.info {
+            color: #1565c0;
+            background: #e3f2fd;
+        }
+    </style>
+</head>
+<body>
+    <h1>Sudoku</h1>
+    <div class="grid" id="grid"></div>
+    <div class="buttons">
+        <button id="btn-new">New Puzzle</button>
+        <button id="btn-validate">Validate</button>
+        <button id="btn-solve">Solve</button>
+    </div>
+    <div id="message" role="status" aria-live="polite"></div>
+
+    <script>
+        // Grid state: 9x9 arrays
+        let grid = Array.from({ length: 9 }, () => Array(9).fill(null));
+        let givens = Array.from({ length: 9 }, () => Array(9).fill(false));
+
+        const gridEl = document.getElementById("grid");
+        const messageEl = document.getElementById("message");
+
+        // Build the 9x9 grid of cell elements
+        function buildGrid() {
+            gridEl.innerHTML = "";
+            for (let row = 0; row < 9; row++) {
+                for (let col = 0; col < 9; col++) {
+                    const cell = document.createElement("div");
+                    cell.className = "cell";
+                    cell.dataset.row = row;
+                    cell.dataset.col = col;
+                    cell.setAttribute("role", "gridcell");
+                    cell.setAttribute("aria-label", `Row ${row + 1}, Column ${col + 1}`);
+
+                    // Thicker borders between 3x3 boxes
+                    if (col === 2 || col === 5) {
+                        cell.classList.add("border-right");
+                    }
+                    if (row === 2 || row === 5) {
+                        cell.classList.add("border-bottom");
+                    }
+
+                    // Only user cells are focusable
+                    cell.tabIndex = 0;
+
+                    cell.addEventListener("keydown", handleKeyDown);
+                    cell.addEventListener("click", handleClick);
+
+                    gridEl.appendChild(cell);
+                }
+            }
+        }
+
+        // Render grid state into the DOM
+        function renderGrid() {
+            const cells = gridEl.querySelectorAll(".cell");
+            cells.forEach((cell) => {
+                const row = parseInt(cell.dataset.row);
+                const col = parseInt(cell.dataset.col);
+                const value = grid[row][col];
+
+                cell.textContent = value !== null ? value : "";
+                cell.classList.remove("given", "conflict");
+
+                if (givens[row][col]) {
+                    cell.classList.add("given");
+                    cell.tabIndex = -1;
+                } else {
+                    cell.tabIndex = 0;
+                }
+            });
+        }
+
+        // Handle clicking a cell
+        function handleClick(e) {
+            const cell = e.currentTarget;
+            const row = parseInt(cell.dataset.row);
+            const col = parseInt(cell.dataset.col);
+
+            if (givens[row][col]) return;
+            cell.focus();
+        }
+
+        // Handle keyboard input on a cell
+        function handleKeyDown(e) {
+            const cell = e.currentTarget;
+            const row = parseInt(cell.dataset.row);
+            const col = parseInt(cell.dataset.col);
+
+            // Given cells are not editable
+            if (givens[row][col]) {
+                e.preventDefault();
+                return;
+            }
+
+            // Digits 1-9
+            if (e.key >= "1" && e.key <= "9") {
+                e.preventDefault();
+                grid[row][col] = parseInt(e.key);
+                cell.textContent = e.key;
+                return;
+            }
+
+            // Backspace or Delete clears the cell
+            if (e.key === "Backspace" || e.key === "Delete") {
+                e.preventDefault();
+                grid[row][col] = null;
+                cell.textContent = "";
+                return;
+            }
+
+            // Arrow key navigation
+            if (e.key === "ArrowUp" || e.key === "ArrowDown" || e.key === "ArrowLeft" || e.key === "ArrowRight") {
+                e.preventDefault();
+                let newRow = row;
+                let newCol = col;
+                if (e.key === "ArrowUp") newRow = Math.max(0, row - 1);
+                if (e.key === "ArrowDown") newRow = Math.min(8, row + 1);
+                if (e.key === "ArrowLeft") newCol = Math.max(0, col - 1);
+                if (e.key === "ArrowRight") newCol = Math.min(8, col + 1);
+                const targetCell = gridEl.children[newRow * 9 + newCol];
+                targetCell.focus();
+                return;
+            }
+
+            // Tab is allowed for accessibility navigation
+            if (e.key === "Tab") return;
+
+            // Reject all other input
+            e.preventDefault();
+        }
+
+        // Show a message to the user
+        function showMessage(text, type) {
+            messageEl.textContent = text;
+            messageEl.className = type || "";
+        }
+
+        // Clear the message area
+        function clearMessage() {
+            messageEl.textContent = "";
+            messageEl.className = "";
+        }
+
+        // Clear conflict highlights
+        function clearConflicts() {
+            gridEl.querySelectorAll(".cell.conflict").forEach((cell) => {
+                cell.classList.remove("conflict");
+            });
+        }
+
+        // Load a puzzle into the grid state
+        function loadPuzzle(newGrid, newGivens) {
+            grid = newGrid;
+            givens = newGivens;
+            clearConflicts();
+            clearMessage();
+            renderGrid();
+        }
+
+        // Fetch a new puzzle from the backend
+        async function fetchNewPuzzle() {
+            clearConflicts();
+            clearMessage();
+            try {
+                const response = await fetch("/api/new-puzzle", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+                if (!response.ok) {
+                    const data = await response.json();
+                    showMessage(data.error || "Failed to generate puzzle.", "error");
+                    return;
+                }
+                const data = await response.json();
+                loadPuzzle(data.grid, data.givens);
+            } catch (err) {
+                showMessage("Network error: unable to reach the server.", "error");
+            }
+        }
+
+        // Validate the current grid against the backend
+        async function validateGrid() {
+            clearConflicts();
+            clearMessage();
+            try {
+                const response = await fetch("/api/validate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ grid: grid }) });
+                if (!response.ok) {
+                    const data = await response.json();
+                    showMessage(data.error || "Validation request failed.", "error");
+                    return;
+                }
+                const data = await response.json();
+                if (data.valid && data.complete) {
+                    showMessage("Congratulations! The puzzle is solved correctly.", "success");
+                } else if (!data.complete) {
+                    showMessage("The puzzle is incomplete. Fill in all cells before validating.", "info");
+                } else {
+                    showMessage("There are conflicts in the grid.", "error");
+                }
+                // Highlight conflicting cells
+                if (data.conflicts && data.conflicts.length > 0) {
+                    data.conflicts.forEach(([row, col]) => {
+                        const cell = gridEl.children[row * 9 + col];
+                        if (cell) cell.classList.add("conflict");
+                    });
+                }
+            } catch (err) {
+                showMessage("Network error: unable to reach the server.", "error");
+            }
+        }
+
+        // Solve the current grid via the backend
+        async function solveGrid() {
+            clearConflicts();
+            clearMessage();
+            try {
+                const response = await fetch("/api/solve", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ grid: grid, givens: givens }) });
+                if (!response.ok) {
+                    const data = await response.json();
+                    showMessage(data.error || "Solve request failed.", "error");
+                    return;
+                }
+                const data = await response.json();
+                if (data.solved) {
+                    grid = data.grid;
+                    renderGrid();
+                    showMessage("Puzzle solved!", "success");
+                } else if (data.error === "timeout") {
+                    showMessage("Solver timed out. The puzzle may be too complex.", "error");
+                } else {
+                    showMessage("No solution exists for the current grid state.", "error");
+                }
+            } catch (err) {
+                showMessage("Network error: unable to reach the server.", "error");
+            }
+        }
+
+        // Wire button handlers
+        document.getElementById("btn-new").addEventListener("click", fetchNewPuzzle);
+        document.getElementById("btn-validate").addEventListener("click", validateGrid);
+        document.getElementById("btn-solve").addEventListener("click", solveGrid);
+
+        // Initialize the grid on page load
+        buildGrid();
+        renderGrid();
+    </script>
+</body>
+</html>
